@@ -26,7 +26,7 @@ Play on [chess.com](https://www.chess.com) by moving your hand in front of a web
 
 ## Good to know
 
-- Video is processed on your computer and is never saved or sent.
+- Video is processed on your computer and is never saved or sent. See the [privacy policy](PRIVACY.md).
 - There is no chess engine and no move advice. You choose every move.
 - This is unofficial. Check chess.com's Fair Play rules before using it in rated games.
 - If chess.com changes its board, `extension/content.js` is the file to update.
