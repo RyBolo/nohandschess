@@ -76,7 +76,11 @@ async function start() {
 $('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ? 'Resume' : 'Pause'; tracker.reset(); send(null); };
 $('allow').onclick = () => chrome.tabs.create({ url: 'permission.html' }); // side panels can't show the camera prompt
 chrome.runtime.onMessage.addListener(m => { if (m === 'camera-allowed') start(); });
-$('size').oninput = () => { tracker.size = Number($('size').value); chrome.storage.local.set({ size: tracker.size }); };
-chrome.storage.local.get('size').then(({ size }) => { if (size) $('size').value = tracker.size = size; });
+$('size').oninput = () => { tracker.size = Number($('size').value); chrome.storage.local.set({ reach: tracker.size }); };
+$('smoothing').oninput = () => { tracker.setSmoothing(Number($('smoothing').value)); chrome.storage.local.set({ smoothing: tracker.smoothing }); };
+chrome.storage.local.get(['reach', 'smoothing']).then(({ reach, smoothing }) => {
+  if (reach) $('size').value = tracker.size = reach;
+  if (smoothing !== undefined) { tracker.setSmoothing(smoothing); $('smoothing').value = smoothing; }
+});
 globalThis.noHands = { onHand }; // lets tests feed in hand positions
 link(); start();

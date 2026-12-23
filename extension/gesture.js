@@ -25,11 +25,16 @@ const clamp = v => Math.min(1, Math.max(0, v));
 
 export class HandTracker {
   // Separate close/open thresholds, held for 2 frames, stop flickering grabs.
-  constructor({ close = 0.28, open = 0.42, frames = 2, lostMs = 500, size = 0.5 } = {}) {
+  constructor({ close = 0.28, open = 0.42, frames = 2, lostMs = 500, size = 0.3, smoothing = 0.6 } = {}) {
     Object.assign(this, { close, open, frames, lostMs, size });
-    this.fx = new OneEuro(); this.fy = new OneEuro(); this.reset();
+    this.fx = new OneEuro(); this.fy = new OneEuro(); this.setSmoothing(smoothing); this.reset();
   }
-  reset() { this.fx.reset(); this.fy.reset(); this.pinched = false; this.count = 0; this.lastSeen = null; this.pos = null; }
+  // 0 = quick but shaky, 1 = very steady but slower to follow.
+  setSmoothing(s) {
+    this.smoothing = s;
+    for (const f of [this.fx, this.fy]) { f.minCutoff = 2 * 0.1 ** s; f.beta = 5 * 0.25 ** s; }
+  }
+  reset() { this.trail = []; this.fx.reset(); this.fy.reset(); this.pinched = false; this.count = 0; this.lastSeen = null; this.pos = null; }
   // Returns {x, y (0..1 on the board), pinched, event: null|'down'|'up'|'lost'}, or null if there is no hand.
   update(lm, t, aspect) {
     if (!lm) {
@@ -39,17 +44,22 @@ export class HandTracker {
       return { ...p, pinched: false, event: 'lost' };
     }
     this.lastSeen = t;
-    // The index knuckle barely moves while pinching, unlike the fingertips. x is mirrored.
-    const k = lm[5], R = region(this.size);
+    // Knuckles barely move while pinching, unlike fingertips, and averaging four of them cuts shake. x is mirrored.
+    const avg = a => (lm[5][a] + lm[9][a] + lm[13][a] + lm[17][a]) / 4;
+    const k = { x: avg('x'), y: avg('y') }, R = region(this.size);
     this.pos = {
       x: this.fx.filter(clamp((1 - k.x - R.x0) / (R.x1 - R.x0)), t),
       y: this.fy.filter(clamp((k.y - R.y0) / (R.y1 - R.y0)), t),
     };
+    this.trail.push({ ...this.pos, t });
+    while (this.trail.length > 1 && this.trail[1].t <= t - 100) this.trail.shift();
     const r = pinchRatio(lm, aspect);
     const flip = this.pinched ? r > this.open : r < this.close;
     this.count = flip ? this.count + 1 : 0;
     let event = null;
     if (this.count >= this.frames) { this.pinched = !this.pinched; this.count = 0; event = this.pinched ? 'down' : 'up'; }
-    return { ...this.pos, pinched: this.pinched, event };
+    // Opening or closing the fingers nudges the hand, so grab and drop where it was 0.1 s earlier.
+    const { x, y } = event ? this.trail[0] : this.pos;
+    return { x, y, pinched: this.pinched, event };
   }
 }
