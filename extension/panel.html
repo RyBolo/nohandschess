@@ -1,23 +1,42 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>No Hands Chess</title><link rel="stylesheet" href="panel.css"></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>No Hands Chess</title><link rel="stylesheet" href="panel.css"></head>
 <body>
-<h1>No Hands Chess</h1>
-<p id="site" role="status">Looking for a board…</p>
-<div id="cam"><video id="video" playsinline muted></video><canvas id="overlay"></canvas></div>
-<p id="camMsg" role="status">Starting camera…</p>
-<button id="allow" hidden>Allow camera</button>
-<button id="pause">Pause</button>
-<ul>
-  <li><b>Move your hand</b> inside the yellow box to aim</li>
-  <li><b>Pinch</b> thumb and index finger to pick up a piece</li>
-  <li><b>Open</b> your fingers to drop it</li>
-</ul>
-<label for="size">Hand movement needed</label>
-<input id="size" type="range" min="0.15" max="0.6" step="0.05" value="0.3">
-<div class="ends"><span>Small</span><span>Large</span></div>
-<label for="smoothing">Smoothing</label>
-<input id="smoothing" type="range" min="0" max="1" step="0.1" value="0.6">
-<div class="ends"><span>Faster</span><span>Steadier</span></div>
-<p class="note">Video is processed on this computer and is never saved or sent. Closing this panel turns the camera off.</p>
+<header>
+  <h1>No Hands Chess</h1>
+  <p id="site" role="status">Looking for a board…</p>
+</header>
+
+<section aria-label="Camera">
+  <div id="cam"><video id="video" playsinline muted></video><canvas id="overlay" tabindex="0" role="application" aria-label="Control box. Drag it, or use the arrow keys, to move it."></canvas></div>
+  <p id="camMsg" role="status">Starting camera…</p>
+  <button id="allow" class="primary" hidden>Allow camera</button>
+  <div id="readout">
+    <div class="line"><span>Pinch</span><output id="state">No hand</output></div>
+    <div id="meter" aria-hidden="true"><i></i></div>
+  </div>
+  <div class="row">
+    <button id="pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="on" d="M8 5v14M16 5v14"/><path class="off" d="M7 4l13 8-13 8z"/></svg><span>Pause</span></button>
+    <button id="center"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg><span>Center box</span></button>
+  </div>
+</section>
+
+<section aria-label="Settings">
+  <div class="line"><label for="size">Hand movement needed</label><output id="sizeOut">30%</output></div>
+  <input id="size" type="range" min="0.15" max="0.6" step="0.05" value="0.3">
+  <div class="line"><label for="smoothing">Smoothing</label><output id="smoothingOut">60%</output></div>
+  <input id="smoothing" type="range" min="0" max="1" step="0.1" value="0.6">
+</section>
+
+<section>
+  <h2>Controls</h2>
+  <dl>
+    <dt>Set up</dt><dd>Drag the blue box to where your hand is comfortable.</dd>
+    <dt>Aim</dt><dd>Move your hand inside the box.</dd>
+    <dt>Pick up</dt><dd>Pinch your thumb and index finger.</dd>
+    <dt>Drop</dt><dd>Open your fingers.</dd>
+  </dl>
+</section>
+
+<p class="note">Video stays on this computer and is never saved. Closing this panel turns the camera off.</p>
 <script type="module" src="panel.js"></script>
 </body></html>

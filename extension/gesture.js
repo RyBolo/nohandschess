@@ -20,13 +20,19 @@ export function pinchRatio(lm, aspect) {
 }
 
 // Part of the camera image that covers the board. Smaller size = less arm movement.
-export const region = size => ({ x0: 0.5 - size / 2, x1: 0.5 + size / 2, y0: 0.5 - size / 2, y1: 0.5 + size / 2 });
+// The centre is kept far enough in that the box never leaves the picture.
+// Size is a share of the picture's height; widescreen cameras get the same box as 4:3 ones.
+export function region(size, center = { x: 0.5, y: 0.5 }, aspect = 4 / 3) {
+  const h = size / 2, w = Math.min(0.5, h * (4 / 3) / aspect), fit = (v, half) => Math.min(1 - half, Math.max(half, v));
+  const x = fit(center.x, w), y = fit(center.y, h);
+  return { x0: x - w, x1: x + w, y0: y - h, y1: y + h };
+}
 const clamp = v => Math.min(1, Math.max(0, v));
 
 export class HandTracker {
   // Separate close/open thresholds, held for 2 frames, stop flickering grabs.
   constructor({ close = 0.28, open = 0.42, frames = 2, lostMs = 500, size = 0.3, smoothing = 0.6 } = {}) {
-    Object.assign(this, { close, open, frames, lostMs, size });
+    Object.assign(this, { close, open, frames, lostMs, size, center: { x: 0.5, y: 0.5 } });
     this.fx = new OneEuro(); this.fy = new OneEuro(); this.setSmoothing(smoothing); this.reset();
   }
   // 0 = quick but shaky, 1 = very steady but slower to follow.
@@ -46,9 +52,9 @@ export class HandTracker {
     this.lastSeen = t;
     // Knuckles barely move while pinching, unlike fingertips, and averaging four of them cuts shake. x is mirrored.
     const avg = a => (lm[5][a] + lm[9][a] + lm[13][a] + lm[17][a]) / 4;
-    const k = { x: avg('x'), y: avg('y') }, R = region(this.size);
+    const k = { x: avg('x'), y: avg('y') }, R = region(this.size, this.center, aspect);
     this.pos = {
-      x: this.fx.filter(clamp((1 - k.x - R.x0) / (R.x1 - R.x0)), t),
+      x: this.fx.filter(clamp((R.x1 - k.x) / (R.x1 - R.x0)), t),
       y: this.fy.filter(clamp((k.y - R.y0) / (R.y1 - R.y0)), t),
     };
     this.trail.push({ ...this.pos, t });

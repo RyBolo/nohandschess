@@ -5,8 +5,8 @@
   window.__noHandsChess = true;
 
   const make = css => { const e = document.createElement('div'); e.style.cssText = 'position:fixed;pointer-events:none;display:none;box-sizing:border-box;' + css; document.documentElement.append(e); return e; };
-  const box = make('z-index:2147483646;border:4px solid #ffc83d;');
-  const dot = make('z-index:2147483647;width:30px;height:30px;margin:-15px 0 0 -15px;border:4px solid #ffc83d;border-radius:50%;box-shadow:0 0 0 2px #000a;');
+  const box = make('z-index:2147483646;border:4px solid #1db5e6;border-radius:8px;');
+  const dot = make('z-index:2147483647;width:30px;height:30px;margin:-15px 0 0 -15px;border:4px solid #1db5e6;border-radius:50%;box-shadow:0 0 0 2px #000a;');
   let held = null; // { target, point } between pinch and release
 
   const board = () => [...document.querySelectorAll('wc-chess-board')].find(b => b.offsetWidth > 100);
@@ -67,7 +67,23 @@
     if (covered(b, c) || !pieces(b, g).some(s => s.c === from.c && s.r === from.r)) return;
     fire('down', c, 1); fire('up', c, 0);
   }
-  function hide() { box.style.display = dot.style.display = 'none'; }
+  function hide() { goal = shown = null; box.style.display = dot.style.display = 'none'; }
+
+  // The camera is slower than the screen, so glide towards the latest hand position on every screen refresh.
+  const GLIDE_MS = 25;
+  let goal = null, shown = null, lastTick = 0, ticking = false;
+  function glideTo(p) {
+    goal = p; shown ??= { ...p };
+    if (!ticking) { ticking = true; lastTick = performance.now(); requestAnimationFrame(tick); }
+  }
+  function tick(now) {
+    if (!goal) { ticking = false; return; }
+    const k = 1 - Math.exp(-Math.max(0, now - lastTick) / GLIDE_MS); lastTick = now;
+    shown.x += (goal.x - shown.x) * k; shown.y += (goal.y - shown.y) * k;
+    dot.style.left = shown.x + 'px'; dot.style.top = shown.y + 'px';
+    fire('move', shown, held ? 1 : 0); // carries the piece along just as smoothly
+    if (Math.hypot(goal.x - shown.x, goal.y - shown.y) > 0.2) requestAnimationFrame(tick); else ticking = false;
+  }
 
   function onHand(h) {
     const b = board();
@@ -77,8 +93,7 @@
     const p = { x: g.r.left + h.x * (g.r.width - 1), y: g.r.top + h.y * (g.r.height - 1) };
     if (h.event === 'down') down(b, g, p);
     else if (h.event === 'up') up(b, g, p);
-    else fire('move', p, held ? 1 : 0);
-    dot.style.display = 'block'; dot.style.left = p.x + 'px'; dot.style.top = p.y + 'px'; dot.style.background = h.pinched ? '#ffc83d' : 'none';
+    dot.style.display = 'block'; glideTo(p); dot.style.background = h.pinched ? '#1db5e6' : 'none';
     const s = held?.popup || (!held && covered(b, p)) ? null : aim(b, g, p);
     box.style.display = s ? 'block' : 'none';
     if (s) { const c = g.center(s); Object.assign(box.style, { left: c.x - g.q / 2 + 'px', top: c.y - g.q / 2 + 'px', width: g.q + 'px', height: g.q + 'px' }); }

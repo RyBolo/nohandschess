@@ -11,7 +11,8 @@ Play on [chess.com](https://www.chess.com) by moving your hand in front of a web
 
 ## Play
 
-- Move your hand inside the yellow box in the preview to aim.
+- Drag the blue box in the preview to wherever your hand is comfortable. It remembers the spot.
+- Move your hand inside the blue box in the preview to aim.
 - Pinch thumb and index finger to pick up a piece. Open your fingers to drop it.
 - To promote, pinch the piece you want.
 - If the camera loses your hand, the piece goes back.
