@@ -16,6 +16,8 @@ Play on [chess.com](https://www.chess.com) by moving your hand in front of a web
 - Pinch thumb and index finger to pick up a piece. Open your fingers to drop it.
 - If grabs are missed or happen by accident, adjust **Pinch sensitivity**.
 - To promote, pinch the piece you want.
+- Put both hands in the box to get a second cursor. Either can grab, one piece at a time. Turn it off with **Second hand controller**.
+- Either hand works. The active one keeps control, even outside the box, until your other hand moves into the box.
 - If the camera loses your hand, the piece goes back.
 
 ## Good to know

@@ -1,8 +1,8 @@
-import { HandTracker, region } from './gesture.js';
+import { HandPair, region } from './gesture.js';
 import { FilesetResolver, HandLandmarker } from './vendor/vision_bundle.mjs';
 
 const $ = id => document.getElementById(id);
-const video = $('video'), overlay = $('overlay'), tracker = new HandTracker();
+const video = $('video'), overlay = $('overlay'), pair = new HandPair();
 let paused = false, port = null;
 
 /* ---------- link to the chess.com tab ---------- */
@@ -28,42 +28,50 @@ async function link(retry = true) {
 }
 chrome.tabs.onActivated.addListener(() => link());
 chrome.tabs.onUpdated.addListener((_, change) => { if (change.status === 'complete') link(); });
-const send = hand => { try { port?.postMessage({ hand }); } catch { port = null; } };
+const send = message => { try { port?.postMessage(message); } catch { port = null; } };
 
 /* ---------- camera ---------- */
-function onHand(landmarks, t, aspect, world) {
-  const hand = paused ? null : tracker.update(landmarks, t, aspect, world);
-  if (hand) send(hand);
+function onHands(hands, worlds, t, aspect) {
+  if (paused) return [];
+  const active = pair.update(hands, worlds, t, aspect);
+  for (const { id, main, hand } of active) send({ id, main, hand });
+  return active;
 }
 // Steadies the drawn skeleton the same way as the cursor.
-let drawn = null;
-function steady(lm) {
-  const k = 1 - 0.6 * tracker.smoothing;
-  return drawn = lm && (drawn ? lm.map((p, i) => ({ x: drawn[i].x + (p.x - drawn[i].x) * k, y: drawn[i].y + (p.y - drawn[i].y) * k })) : lm);
+const drawn = [null, null];
+function steady(lm, id) {
+  const k = 1 - 0.6 * pair.main.smoothing, old = drawn[id];
+  return drawn[id] = old ? lm.map((p, i) => ({ x: old[i].x + (p.x - old[i].x) * k, y: old[i].y + (p.y - old[i].y) * k })) : lm;
 }
 const BONES = [[0, 1, 2, 3, 4], [0, 5, 6, 7, 8], [5, 9, 10, 11, 12], [9, 13, 14, 15, 16], [13, 17, 18, 19, 20], [0, 17]];
-function draw(lm) {
+function draw(active, others) { // active = [{ id, lm }]
   const w = overlay.width = video.videoWidth, h = overlay.height = video.videoHeight, g = overlay.getContext('2d');
-  const R = region(tracker.size, tracker.center, w / h), x0 = R.x0 * w, x1 = R.x1 * w, y0 = R.y0 * h, y1 = R.y1 * h, c = (y1 - y0) / 5;
+  const R = region(pair.main.size, pair.main.center, w / h), x0 = R.x0 * w, x1 = R.x1 * w, y0 = R.y0 * h, y1 = R.y1 * h, c = (y1 - y0) / 5;
   g.lineCap = g.lineJoin = 'round';
   g.fillStyle = '#1db5e61f'; g.fillRect(x0, y0, x1 - x0, y1 - y0);
   g.strokeStyle = '#1db5e6'; g.lineWidth = h / 90; g.beginPath(); // corner brackets
   for (const [x, y, dx, dy] of [[x0, y0, c, c], [x1, y0, -c, c], [x0, y1, c, -c], [x1, y1, -c, -c]]) { g.moveTo(x + dx, y); g.lineTo(x, y); g.lineTo(x, y + dy); }
   g.stroke();
-  if (!lm) return;
-  g.strokeStyle = '#fff'; g.lineWidth = h / 160; g.beginPath();
-  for (const bone of BONES) bone.forEach((k, n) => g[n ? 'lineTo' : 'moveTo'](lm[k].x * w, lm[k].y * h));
-  g.stroke();
-  g.strokeStyle = g.fillStyle = '#1db5e6'; g.lineWidth = h / 90; // the pinch: thumb tip to index tip
+  const bones = (hand, colour) => {
+    g.strokeStyle = colour; g.lineWidth = h / 160; g.beginPath();
+    for (const bone of BONES) bone.forEach((k, n) => g[n ? 'lineTo' : 'moveTo'](hand[k].x * w, hand[k].y * h));
+    g.stroke();
+  };
+  for (const hand of others) bones(hand, '#ffffff40'); // seen, but not in control
+  for (const { id, lm } of active) {
+  bones(lm, '#fff');
+  g.strokeStyle = g.fillStyle = id ? '#fff' : '#1db5e6'; g.lineWidth = h / 90; // the pinch: thumb tip to index tip
   g.beginPath(); g.moveTo(lm[4].x * w, lm[4].y * h); g.lineTo(lm[8].x * w, lm[8].y * h); g.stroke();
   for (const k of [4, 8]) { g.beginPath(); g.arc(lm[k].x * w, lm[k].y * h, h / 55, 0, 7); g.fill(); }
+  }
 }
 // Fills as the fingers close, so it's easy to see how near you are to a grab.
 function readout(lm) {
+  const tracker = pair.trackers.find(tr => tr.pinched) ?? pair.main;
   const closed = lm ? Math.min(1, Math.max(0, (1 - tracker.ratio) / (1 - tracker.close))) : 0;
   document.querySelector('#meter i').style.transform = `scaleX(${closed})`;
   $('readout').classList.toggle('pinched', tracker.pinched);
-  $('state').textContent = paused ? 'Paused' : !lm ? 'No hand' : tracker.pinched ? 'Holding' : tracker.fist ? 'Fist: open your hand' : 'Open';
+  $('state').textContent = paused ? 'Paused' : !lm ? 'No hand' : tracker.pinched ? 'Holding' : tracker.fist ? 'Open your hand' : 'Open';
 }
 const FAST = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } };
 const SAFE = { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } }; // much lighter on USB
@@ -72,14 +80,14 @@ let mode = FAST, hands = null, run = 0, lastFrame = 0, live = false, drops = 0;
 function say(text, error = false) { $('camMsg').textContent = text; $('camMsg').className = error ? 'error' : ''; }
 async function loadHands() {
   const files = await FilesetResolver.forVisionTasks('/vendor/wasm');
-  const make = delegate => HandLandmarker.createFromOptions(files, { baseOptions: { modelAssetPath: '/vendor/hand_landmarker.task', delegate }, runningMode: 'VIDEO', numHands: 1,
+  const make = delegate => HandLandmarker.createFromOptions(files, { baseOptions: { modelAssetPath: '/vendor/hand_landmarker.task', delegate }, runningMode: 'VIDEO', numHands: 2,
     minHandDetectionConfidence: 0.3, minHandPresenceConfidence: 0.3, minTrackingConfidence: 0.3 });
   return make('GPU').catch(() => make('CPU'));
 }
 function release() {
   const wasLive = live; live = false;
   video.srcObject?.getTracks().forEach(t => t.stop()); video.srcObject = null;
-  if (wasLive) { tracker.reset(); send(null); } // put any held piece back
+  if (wasLive) { pair.reset(); send({ hand: null }); } // put any held piece back
 }
 // The camera or tracker stopped by itself: reconnect in the lighter mode.
 function recover(why) {
@@ -120,10 +128,13 @@ async function start() {
     if (id !== run || !live) return;
     const t = lastFrame = performance.now();
     try {
-      const seen = hands.detectForVideo(video, t), lm = seen.landmarks[0], aspect = video.videoWidth / video.videoHeight;
-      onHand(lm, t, aspect, seen.worldLandmarks[0]); draw(steady(lm)); readout(lm);
+      const seen = hands.detectForVideo(video, t), aspect = video.videoWidth / video.videoHeight;
+      const active = onHands(seen.landmarks, seen.worldLandmarks, t, aspect).filter(o => o.index >= 0 && seen.landmarks[o.index]);
+      const count = active.length, used = active.map(o => o.index), lm = count > 0;
+      for (const id of [0, 1]) if (!active.some(o => o.id === id)) drawn[id] = null;
+      draw(active.map(o => ({ id: o.id, lm: steady(seen.landmarks[o.index], o.id) })), seen.landmarks.filter((_, i) => !used.includes(i))); readout(lm);
       n++; if (t - since > 1000) { fps = Math.round(n * 1000 / (t - since)); n = 0; since = t; }
-      say((paused ? 'Paused' : lm ? 'Hand found' : 'Show your hand to the camera') + (fps ? ` · ${fps} fps` : ''));
+      say((paused ? 'Paused' : lm ? (count > 1 ? 'Two controllers' : seen.landmarks.length > 1 ? 'Hand found, second hand waiting' : 'Hand found') : 'Show your hand to the camera') + (fps ? ` · ${fps} fps` : ''));
     } catch (e) {
       console.error(e); try { hands.close(); } catch { /* already broken */ }
       hands = null; recover('Hand tracking hit an error.'); return;
@@ -136,37 +147,43 @@ async function start() {
 document.addEventListener('visibilitychange', () => { lastFrame = performance.now(); });
 setInterval(() => { if (live && !document.hidden && performance.now() - lastFrame > 3000) recover('The camera stopped sending video.'); }, 500);
 
-$('pause').onclick = () => { paused = !paused; $('pause').classList.toggle('paused', paused); $('pause').querySelector('span').textContent = paused ? 'Resume' : 'Pause'; tracker.reset(); send(null); };
+$('pause').onclick = () => { paused = !paused; $('pause').classList.toggle('paused', paused); $('pause').querySelector('span').textContent = paused ? 'Resume' : 'Pause'; pair.reset(); send({ hand: null }); };
 $('allow').onclick = () => chrome.tabs.create({ url: 'permission.html' }); // side panels can't show the camera prompt
 chrome.runtime.onMessage.addListener(m => { if (m === 'camera-allowed') start(); });
-$('size').oninput = () => { tracker.size = Number($('size').value); chrome.storage.local.set({ reach: tracker.size }); };
-$('smoothing').oninput = () => { tracker.setSmoothing(Number($('smoothing').value)); chrome.storage.local.set({ smoothing: tracker.smoothing }); };
-$('pinch').oninput = () => { tracker.setSensitivity(Number($('pinch').value)); chrome.storage.local.set({ pinch: tracker.sensitivity }); };
+$('size').oninput = () => { const reach = Number($('size').value); pair.each(tr => { tr.size = reach; }); chrome.storage.local.set({ reach }); };
+$('smoothing').oninput = () => { const smoothing = Number($('smoothing').value); pair.each(tr => tr.setSmoothing(smoothing)); chrome.storage.local.set({ smoothing }); };
+$('pinch').oninput = () => { const pinch = Number($('pinch').value); pair.each(tr => tr.setSensitivity(pinch)); chrome.storage.local.set({ pinch }); };
+$('second').onchange = () => { pair.second = $('second').checked; chrome.storage.local.set({ second: pair.second }); };
 const showValues = () => { for (const id of ['size', 'smoothing', 'pinch']) $(id + 'Out').textContent = Math.round($(id).value * 100) + '%'; };
 for (const id of ['size', 'smoothing', 'pinch']) $(id).addEventListener('input', showValues);
 // Moving the control box. The preview is mirrored, so dragging right lowers the camera x.
 function moveBox(x, y) {
-  const R = region(tracker.size, { x, y }, video.videoWidth / video.videoHeight || 4 / 3);
-  tracker.center = { x: (R.x0 + R.x1) / 2, y: (R.y0 + R.y1) / 2 };
+  const R = region(pair.main.size, { x, y }, video.videoWidth / video.videoHeight || 4 / 3);
+  const center = { x: (R.x0 + R.x1) / 2, y: (R.y0 + R.y1) / 2 };
+  pair.each(tr => { tr.center = center; });
 }
-const saveBox = () => chrome.storage.local.set({ center: tracker.center });
+const saveBox = () => chrome.storage.local.set({ center: pair.main.center });
 let drag = null;
-overlay.onpointerdown = e => { if (e.button === 0) { overlay.setPointerCapture(e.pointerId); drag = { x: e.clientX, y: e.clientY, from: tracker.center }; } };
+overlay.onpointerdown = e => { if (e.button === 0) { overlay.setPointerCapture(e.pointerId); drag = { x: e.clientX, y: e.clientY, from: pair.main.center }; } };
 overlay.onpointermove = e => {
   if (drag) moveBox(drag.from.x - (e.clientX - drag.x) / overlay.clientWidth, drag.from.y + (e.clientY - drag.y) / overlay.clientHeight);
 };
 overlay.onpointerup = overlay.onpointercancel = () => { if (drag) { drag = null; saveBox(); } };
 overlay.onkeydown = e => {
   const step = { ArrowLeft: [0.02, 0], ArrowRight: [-0.02, 0], ArrowUp: [0, -0.02], ArrowDown: [0, 0.02] }[e.key];
-  if (step) { e.preventDefault(); moveBox(tracker.center.x + step[0], tracker.center.y + step[1]); saveBox(); }
+  if (step) { e.preventDefault(); moveBox(pair.main.center.x + step[0], pair.main.center.y + step[1]); saveBox(); }
 };
 $('center').onclick = () => { moveBox(0.5, 0.5); saveBox(); };
-chrome.storage.local.get(['reach', 'smoothing', 'pinch', 'center']).then(({ reach, smoothing, pinch, center }) => {
-  if (center) tracker.center = center;
-  if (reach) $('size').value = tracker.size = reach;
-  if (smoothing !== undefined) { tracker.setSmoothing(smoothing); $('smoothing').value = smoothing; }
-  if (pinch !== undefined) { tracker.setSensitivity(pinch); $('pinch').value = pinch; }
+chrome.storage.local.get(['reach', 'smoothing', 'pinch', 'center', 'second']).then(({ reach, smoothing, pinch, center, second }) => {
+  if (center) pair.each(tr => { tr.center = center; });
+  if (second === false) $('second').checked = pair.second = false;
+  if (reach) { pair.each(tr => { tr.size = reach; }); $('size').value = reach; }
+  if (smoothing !== undefined) { pair.each(tr => tr.setSmoothing(smoothing)); $('smoothing').value = smoothing; }
+  if (pinch !== undefined) { pair.each(tr => tr.setSensitivity(pinch)); $('pinch').value = pinch; }
   showValues();
 });
-globalThis.noHands = { onHand, tracker }; // lets tests feed in hand positions
+globalThis.noHands = { // lets tests feed in hand positions
+  pair, onHands, get tracker() { return pair.main; },
+  onHand: (lm, t, aspect) => onHands(lm ? [lm] : [], null, t, aspect),
+};
 link(); start();

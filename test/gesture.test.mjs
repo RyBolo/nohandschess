@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { HandTracker, OneEuro, isFist, pinchRatio, region } from '../extension/gesture.js';
+import { HandPair, HandTracker, OneEuro, isFist, pinchRatio, region } from '../extension/gesture.js';
 export function hand(x, y, gap) { // knuckle at board x,y; gap = pinch ratio
   const kx = 1 - (0.35 + x * 0.3), ky = 0.35 + y * 0.3, lm = Array.from({ length: 21 }, () => ({ x: kx, y: ky }));
   lm[0] = { x: kx, y: ky + 0.2 }; lm[9] = { x: kx, y: ky }; lm[4] = { x: kx, y: ky - 0.1 }; lm[8] = { x: kx, y: ky - 0.1 - gap * 0.2 };
@@ -86,4 +86,49 @@ test('pinch with the other fingers tucked in still grabs', () => {
 test('squeezing into a fist while holding keeps the piece', () => {
   const h = new HandTracker(); let t = 0; for (let i = 0; i < 5; i++) h.update(hand(.5, .5, .1), t += 33, 4 / 3);
   for (let i = 0; i < 10; i++) assert.equal(h.update(fist(.5, .5), t += 33, 4 / 3).pinched, true);
+});
+const both = (h, t, list) => { const i = h.focus(list, t, 4 / 3); return { i, r: h.update(list[i], t, 4 / 3) }; };
+test('active hand keeps priority outside the box until the other hand enters it', () => {
+  const h = new HandTracker(); let t = 0; const go = (n, ...l) => { let o; for (let k = 0; k < n; k++) o = both(h, t += 33, l); return o; };
+  assert.equal(go(5, hand(.5, .5, 1), hand(-.9, .5, 1)).i, 0);
+  for (let x = .5; x < 1.6; x += .1) assert.equal(go(1, hand(-.9, .5, 1), hand(x, .5, 1)).i, 1); // leaves; list order changes too
+  const out = go(10, hand(1.6, .5, 1), hand(-.9, .5, 1)); assert.equal(out.i, 0); assert.ok(out.r.x > .95);
+  const sw = go(6, hand(1.6, .5, 1), hand(.3, .5, 1)); assert.equal(sw.i, 1); assert.ok(Math.abs(sw.r.x - .3) < .02);
+  assert.equal(go(10, hand(.8, .5, 1), hand(.3, .5, 1)).i, 1); // old hand coming back doesn't steal it
+});
+test('no switch while holding, and a new hand must open before grabbing', () => {
+  const h = new HandTracker(); let t = 0; const ev = []; const go = (n, ...l) => { let o; for (let k = 0; k < n; k++) { o = both(h, t += 33, l); if (o.r?.event) ev.push(o.r.event); } return o; };
+  go(5, hand(.5, .5, .1)); for (let x = .5; x < 1.6; x += .1) go(1, hand(x, .5, .1));
+  assert.equal(go(10, hand(1.6, .5, .1), hand(.3, .5, 1)).i, 0); assert.deepEqual(ev, ['down']);
+  go(6, hand(1.6, .5, 1), hand(.3, .5, .1)); assert.deepEqual(ev, ['down', 'up']); // released, then focus moves to a pinched hand
+  assert.equal(go(6, hand(1.6, .5, 1), hand(.3, .5, .1)).i, 1); assert.deepEqual(ev, ['down', 'up']);
+  go(4, hand(1.6, .5, 1), hand(.3, .5, 1)); go(4, hand(1.6, .5, 1), hand(.3, .5, .1)); assert.deepEqual(ev, ['down', 'up', 'down']);
+});
+test('if the active hand vanishes, the other takes over', () => {
+  const h = new HandTracker(); let t = 0, o; for (let i = 0; i < 5; i++) both(h, t += 33, [hand(.5, .5, 1), hand(1.5, .5, 1)]);
+  for (let i = 0; i < 15; i++) o = both(h, t += 33, [hand(1.5, .5, 1)]); assert.equal(o.i, 0); assert.ok(o.r);
+});
+function rig(second = true) {
+  const p = new HandPair(); p.second = second; let t = 0; const ev = [];
+  const go = (n, ...l) => { let o; for (let k = 0; k < n; k++) { o = p.update(l, null, t += 33, 4 / 3); for (const x of o) if (x.hand.event) ev.push(x.id + x.hand.event); } return o; };
+  return { p, ev, go };
+}
+test('two hands in the box give two controllers, either can grab, one at a time', () => {
+  const { ev, go } = rig(), A = g => hand(.2, .5, g), B = g => hand(.8, .5, g);
+  assert.equal(go(5, A(1)).length, 1); assert.equal(go(6, A(1), B(1)).length, 2);
+  go(5, A(1), B(.1)); assert.deepEqual(ev, ['1down']);
+  go(5, A(.1), B(.1)); go(5, A(.1), B(1)); assert.deepEqual(ev, ['1down', '1up']); // A was blocked and must reopen
+  go(5, A(1), B(1)); go(5, A(.1), B(1)); assert.deepEqual(ev, ['1down', '1up', '0down']);
+});
+test('turned off, a second hand in the box is ignored', () => { const { go } = rig(false); go(5, hand(.2, .5, 1)); const o = go(9, hand(.2, .5, 1), hand(.8, .5, .1)); assert.equal(o.length, 1); assert.equal(o[0].index, 0); });
+test('controllers follow their own hands when the list order flips or hands pass each other', () => {
+  const { go } = rig(); go(5, hand(.2, .3, 1)); go(5, hand(.2, .3, 1), hand(.8, .7, 1)); let o;
+  for (let i = 0; i <= 12; i++) { const l = [hand(.2 + i * .05, .3, 1), hand(.8 - i * .05, .7, 1)]; o = go(1, ...(i % 2 ? l : l.reverse())); }
+  o = go(10, hand(.8, .3, 1), hand(.2, .7, 1)); assert.ok(o.find(x => x.id === 0).hand.x > .7); assert.ok(o.find(x => x.id === 1).hand.x < .3);
+});
+test('priority moves to the second hand when the first leaves, and returns to one cursor', () => {
+  const { p, ev, go } = rig(); go(5, hand(.2, .5, 1)); go(5, hand(.2, .5, 1), hand(.8, .5, 1));
+  for (let x = .2; x > -.6; x -= .1) go(1, hand(x, .5, 1), hand(.8, .5, 1));
+  const o = go(5, hand(-.6, .5, 1), hand(.8, .5, 1)); assert.equal(o.length, 1); assert.equal(o[0].id, 1); assert.ok(o[0].main); assert.deepEqual(ev, ['0lost']);
+  assert.equal(p.main.id, 1);
 });

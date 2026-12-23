@@ -38,6 +38,8 @@ export function region(size, center = { x: 0.5, y: 0.5 }, aspect = 4 / 3) {
   const x = fit(center.x, w), y = fit(center.y, h);
   return { x0: x - w, x1: x + w, y0: y - h, y1: y + h };
 }
+const palmOf = lm => { const avg = a => (lm[5][a] + lm[9][a] + lm[13][a] + lm[17][a]) / 4; return { x: avg('x'), y: avg('y') }; };
+const palmReach = (lm, aspect) => 1.5 * Math.max(dist({ x: lm[0].x, y: lm[0].y }, { x: lm[9].x, y: lm[9].y }, aspect), 0.05);
 const clamp = v => Math.min(1, Math.max(0, v));
 
 export class HandTracker {
@@ -57,15 +59,34 @@ export class HandTracker {
   reset() {
     this.fx.reset(); this.fy.reset(); this.trail = []; this.pinched = false; this.ratio = 1;
     this.count = 0; this.flipAt = 0; this.lastSeen = null; this.pos = null; this.palm = null;
-    this.fist = false; this.fistCount = 0;
+    this.fist = false; this.fistCount = 0; this.rival = 0;
+  }
+  // Decides which visible hand has priority. Returns its index in `hands`, or -1 if it's out of sight.
+  // The active hand keeps priority even outside the box, until another hand comes into the box.
+  focus(hands, t, aspect, taken = -1) { // taken = hand already used by the second controller
+    const all = hands.map((_, i) => i).filter(i => i !== taken);
+    if (!all.length) { this.rival = 0; return -1; }
+    const R = region(this.size, this.center, aspect), palms = hands.map(palmOf), mid = { x: (R.x0 + R.x1) / 2, y: (R.y0 + R.y1) / 2 };
+    const inBox = (p, m = 0) => p.x > R.x0 - m && p.x < R.x1 + m && p.y > R.y0 - m && p.y < R.y1 + m;
+    const closest = (to, list) => list.reduce((a, b) => (dist(palms[b], to, aspect) < dist(palms[a], to, aspect) ? b : a));
+    if (!this.palm) { const inside = all.filter(i => inBox(palms[i])); return closest(mid, inside.length ? inside : all); }
+
+    const near = closest(this.palm, all), mine = dist(palms[near], this.palm, aspect) <= palmReach(hands[near], aspect) ? near : -1;
+    const active = mine < 0 ? this.palm : palms[mine];
+    // Skip hands on top of the active one: the detector sometimes reports the same hand twice.
+    const others = all.filter(i => i !== mine && inBox(palms[i]) && dist(palms[i], active, aspect) > palmReach(hands[i], aspect) / 3);
+    if (this.pinched || inBox(active, 0.03) || !others.length) { this.rival = 0; return mine; } // never switch while holding a piece
+    if (++this.rival < 3) return mine; // must be there for a few frames, not a flicker
+    this.reset(); this.fist = true; // the new hand has to open before it can grab
+    return closest(mid, others);
   }
   // world = MediaPipe's 3D landmarks, optional.
   // Returns {x, y (0..1 on the board), pinched, event: null|'down'|'up'|'lost'}, or null if there is no hand.
-  update(lm, t, aspect, world) {
+  // busy = the other hand is holding a piece, so this one may aim but not grab.
+  update(lm, t, aspect, world, busy = false) {
     if (lm) {
       // Knuckles barely move while pinching, unlike fingertips, and averaging four of them cuts shake.
-      const avg = a => (lm[5][a] + lm[9][a] + lm[13][a] + lm[17][a]) / 4, palm = { x: avg('x'), y: avg('y') };
-      const reach = 1.5 * Math.max(dist({ x: lm[0].x, y: lm[0].y }, { x: lm[9].x, y: lm[9].y }, aspect), 0.05);
+      const palm = palmOf(lm), reach = palmReach(lm, aspect);
       // No hand moves this far between frames: it's a glitch or someone else's hand. Ignore it unless it lasts.
       if (this.palm && t - this.lastSeen < 150 && dist(palm, this.palm, aspect) > reach) lm = null;
       else this.palm = palm;
@@ -91,7 +112,8 @@ export class HandTracker {
     this.fistCount = !this.pinched && isFist(lm, aspect, world) ? this.fistCount + 1 : 0;
     if (this.fistCount >= 2) this.fist = true;
     else if (!this.fistCount && this.ratio > this.open) this.fist = false;
-    const blocked = this.fist || this.fistCount > 0;
+    if (busy && this.ratio < this.close) this.fist = true;
+    const blocked = this.fist || busy || this.fistCount > 0;
     if (this.pinched ? this.ratio > this.open : this.ratio < this.close && !blocked) { if (!this.count++) this.flipAt = t; } else this.count = 0;
     // Motion blur can look like an opening hand, so ask for more proof while moving fast.
     const fast = Math.hypot(this.fx.dx, this.fy.dx) > 1.5, hold = this.pinched ? (fast ? 95 : 30) : 50; // the wait before a grab lets a closing fist show itself
@@ -100,5 +122,48 @@ export class HandTracker {
     // Moving the fingers nudges the hand, so act where it was just before they started to move.
     const { x, y } = this.trail.findLast(p => p.t <= this.flipAt - 60) ?? this.trail[0];
     return { x, y, pinched: this.pinched, event: this.pinched ? 'down' : 'up' };
+  }
+}
+
+// Runs one or two hands. trackers[0] has priority; trackers[1] is the second controller, used while both hands are in the box.
+// Each tracker keeps its id for life, so a cursor stays with its hand when priority changes.
+export class HandPair {
+  constructor() { this.trackers = [new HandTracker(), new HandTracker()].map((tr, id) => Object.assign(tr, { id })); this.second = true; this.arriving = 0; this.away = 0; }
+  get main() { return this.trackers[0]; }
+  each(fn) { this.trackers.forEach(fn); }
+  reset() { this.each(tr => tr.reset()); this.arriving = this.away = 0; }
+  // Returns [{ id, main, index, hand }] with `hand` as in HandTracker.update.
+  update(hands, worlds, t, aspect) {
+    let [a, b] = this.trackers; const out = [], palms = hands.map(palmOf);
+    const R = region(a.size, a.center, aspect);
+    const inBox = (p, m = 0) => p.x > R.x0 - m && p.x < R.x1 + m && p.y > R.y0 - m && p.y < R.y1 + m;
+    const step = (tr, i, busy) => {
+      const hand = tr.update(hands[i], t, aspect, worlds?.[i], busy);
+      if (hand) out.push({ id: tr.id, main: tr === this.main, index: i, hand });
+    };
+    if (!b.palm) {
+      const i = a.focus(hands, t, aspect);
+      step(a, i, false);
+      // A second hand has to stay in the box for a few frames, and open, before it can grab.
+      const j = this.second && a.palm && inBox(a.palm) ? palms.findIndex((p, n) => n !== i && inBox(p) && dist(p, a.palm, aspect) > palmReach(hands[n], aspect) / 3) : -1;
+      this.arriving = j < 0 ? 0 : this.arriving + 1;
+      if (this.arriving >= 3) { this.arriving = 0; b.reset(); b.fist = true; step(b, j, a.pinched); }
+      return out;
+    }
+    // Match both hands to where they just were, choosing the pairing with the least total movement.
+    const cost = (tr, i) => (i < 0 ? 0.25 : dist(palms[i], tr.palm, aspect)), all = [-1, ...palms.keys()];
+    let best = [-1, -1], low = Infinity;
+    for (const i of all) for (const j of all) if (i !== j || i < 0) { const c = cost(a, i) + cost(b, j); if (c < low) { low = c; best = [i, j]; } }
+    step(a, best[0], b.pinched); step(b, best[1], a.pinched);
+    // The priority hand left or vanished while the second is still in the box: the second takes over.
+    const gone = !a.palm || (!a.pinched && !inBox(a.palm, 0.03));
+    this.away = gone && b.palm && inBox(b.palm, 0.03) ? this.away + 1 : 0;
+    if (b.palm && (!a.palm || this.away >= 3)) { this.trackers = [b, a]; [a, b] = this.trackers; this.away = 0; for (const o of out) o.main = o.id === a.id; }
+    if (b.palm && !b.pinched && (!this.second || !inBox(b.palm, 0.03))) this.drop(b, out);
+    return out;
+  }
+  drop(tr, out) { // hide a cursor, putting back anything it holds
+    const hand = { ...(tr.pos ?? { x: 0, y: 0 }), pinched: false, event: 'lost' }, i = out.findIndex(o => o.id === tr.id);
+    tr.reset(); if (i >= 0) out.splice(i, 1); out.push({ id: tr.id, main: false, index: -1, hand });
   }
 }
