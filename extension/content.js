@@ -7,8 +7,8 @@
   const make = css => { const e = document.createElement('div'); e.style.cssText = 'position:fixed;pointer-events:none;display:none;box-sizing:border-box;' + css; document.documentElement.append(e); return e; };
   // One cursor per hand: blue, and white for the second controller.
   const cursors = ['#1db5e6', '#fff'].map(colour => ({ colour,
-    box: make(`z-index:2147483646;border:4px solid ${colour};border-radius:8px;box-shadow:0 0 0 1px #0009, inset 0 0 0 1px #0009;`),
-    dot: make(`z-index:2147483647;width:30px;height:30px;margin:-15px 0 0 -15px;border:4px solid ${colour};border-radius:50%;box-shadow:0 0 0 2px #000a;`),
+    box: make(`z-index:2147483646;border:3px solid ${colour};border-radius:6px;background:${colour}26;box-shadow:inset 0 0 0 1px #0007;`),
+    dot: make(`z-index:2147483647;width:26px;height:26px;margin:-13px 0 0 -13px;border:3px solid ${colour};border-radius:50%;box-shadow:0 0 0 1.5px #000a, inset 0 0 0 1.5px #000a;transition:transform .12s ease-out;`),
     goal: null, shown: null, lastTick: 0, ticking: false, main: false }));
   let held = null; // what is being dragged, and by which hand, between pinch and release
 
@@ -105,7 +105,7 @@
     const p = { x: g.r.left + h.x * (g.r.width - 1), y: g.r.top + h.y * (g.r.height - 1) };
     if (h.event === 'down') down(b, g, p, id);
     else if (h.event === 'up') up(b, g, p, id);
-    cur.dot.style.display = 'block'; glideTo(cur, p); cur.dot.style.background = h.pinched ? cur.colour : 'none';
+    cur.dot.style.display = 'block'; glideTo(cur, p); cur.dot.style.transform = h.pinched ? 'scale(.55)' : 'none'; // closes like the pinch, without hiding the piece
     const s = held?.popup || (!held && covered(b, p)) ? null : aim(b, g, p, id);
     cur.box.style.display = s ? 'block' : 'none';
     if (s) { const c = g.center(s); Object.assign(cur.box.style, { left: c.x - g.q / 2 + 'px', top: c.y - g.q / 2 + 'px', width: g.q + 'px', height: g.q + 'px' }); }
