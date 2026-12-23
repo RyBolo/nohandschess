@@ -34,3 +34,7 @@ Play on [chess.com](https://www.chess.com) by moving your hand in front of a web
 ## Develop
 
 `npm test` runs the gesture tests (Node 20+). Hand tracking is [MediaPipe](https://github.com/google-ai-edge/mediapipe), Apache 2.0, bundled in `extension/vendor`.
+
+## License
+
+[MIT](LICENSE). The bundled MediaPipe files in `extension/vendor` keep their own [Apache 2.0 license](extension/vendor/LICENSE).
