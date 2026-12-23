@@ -1,18 +1,20 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { HandTracker, OneEuro, pinchRatio, region } from '../extension/gesture.js';
+import { HandTracker, OneEuro, isFist, pinchRatio, region } from '../extension/gesture.js';
 export function hand(x, y, gap) { // knuckle at board x,y; gap = pinch ratio
   const kx = 1 - (0.35 + x * 0.3), ky = 0.35 + y * 0.3, lm = Array.from({ length: 21 }, () => ({ x: kx, y: ky }));
   lm[0] = { x: kx, y: ky + 0.2 }; lm[9] = { x: kx, y: ky }; lm[4] = { x: kx, y: ky - 0.1 }; lm[8] = { x: kx, y: ky - 0.1 - gap * 0.2 };
+  for (const [tip, joint] of [[8, 6], [12, 10], [16, 14], [20, 18]]) { lm[joint] = { x: kx, y: ky - .05 }; if (tip !== 8) lm[tip] = { x: kx, y: ky - .15 }; }
   return lm;
 }
+function fist(x, y) { const lm = hand(x, y, .1), w = lm[0]; for (const i of [4, 8, 12, 16, 20]) lm[i] = { x: w.x, y: w.y - .12 }; return lm; }
 const run = (h, gaps, t0 = 0) => gaps.map((g, i) => h.update(hand(.5, .5, g), t0 + i * 33, 4 / 3)?.event);
-test('pinch grabs once and releases once', () => assert.deepEqual(run(new HandTracker(), [1, .1, .1, .1, .1, 1, 1, 1]), [null, null, 'down', null, null, null, 'up', null]));
+test('pinch grabs once and releases once', () => assert.deepEqual(run(new HandTracker(), [1, .1, .1, .1, .1, 1, 1, 1]), [null, null, null, 'down', null, null, 'up', null]));
 test('in-between gap and one-frame glitches never flicker', () => {
   assert.ok(run(new HandTracker(), [1, .35, .1, .35, .1, 1]).every(e => !e));
-  assert.equal(run(new HandTracker(), [.1, .1, .35, .4, 1, .35, 1, .3]).filter(Boolean).join(), 'down');
+  assert.equal(run(new HandTracker(), [.1, .1, .1, .35, .4, 1, .35, 1, .3]).filter(Boolean).join(), 'down');
 });
 test('short dropout keeps the grab, long one cancels', () => {
-  const h = new HandTracker(); run(h, [.1, .1]);
+  const h = new HandTracker(); run(h, [.1, .1, .1]);
   assert.equal(h.update(null, 200, 1).pinched, true);
   assert.equal(h.update(null, 700, 1).event, 'lost'); assert.equal(h.update(null, 800, 1), null);
 });
@@ -66,4 +68,22 @@ test('blur while moving fast does not drop the piece, a real release does', () =
 test('3D view stops a tilted hand from looking pinched', () => {
   const lm = hand(.5, .5, .1), world = hand(.5, .5, .1).map(p => ({ ...p, z: 0 })); world[8].z = .15;
   assert.ok(pinchRatio(lm, 4 / 3) < .28); assert.ok(pinchRatio(lm, 4 / 3, world) > .4);
+});
+test('fist never grabs, and opening it does not either', () => {
+  const h = new HandTracker(); let t = 0; const go = lm => h.update(lm, t += 33, 4 / 3).event, ev = [];
+  assert.ok(isFist(fist(.5, .5), 4 / 3)); assert.ok(!isFist(hand(.5, .5, .1), 4 / 3));
+  for (let i = 0; i < 4; i++) ev.push(go(hand(.5, .5, 1)));
+  for (let i = 0; i < 10; i++) ev.push(go(fist(.5, .5)));
+  for (let i = 0; i < 4; i++) ev.push(go(hand(.5, .5, .2))); // uncurling, thumb still near index
+  assert.ok(ev.every(e => !e)); assert.ok(h.fist);
+  for (let i = 0; i < 3; i++) go(hand(.5, .5, 1));
+  assert.ok([1, 2, 3, 4].map(() => go(hand(.5, .5, .1))).includes('down')); // a real pinch works again
+});
+test('pinch with the other fingers tucked in still grabs', () => {
+  const h = new HandTracker(), lm = hand(.5, .5, .1); for (const i of [12, 16, 20]) lm[i] = { x: lm[0].x, y: lm[0].y - .1 };
+  assert.ok([0, 33, 66, 99].map(t => h.update(lm, t, 4 / 3).event).includes('down'));
+});
+test('squeezing into a fist while holding keeps the piece', () => {
+  const h = new HandTracker(); let t = 0; for (let i = 0; i < 5; i++) h.update(hand(.5, .5, .1), t += 33, 4 / 3);
+  for (let i = 0; i < 10; i++) assert.equal(h.update(fist(.5, .5), t += 33, 4 / 3).pinched, true);
 });

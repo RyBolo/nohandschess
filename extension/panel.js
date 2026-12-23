@@ -35,6 +35,12 @@ function onHand(landmarks, t, aspect, world) {
   const hand = paused ? null : tracker.update(landmarks, t, aspect, world);
   if (hand) send(hand);
 }
+// Steadies the drawn skeleton the same way as the cursor.
+let drawn = null;
+function steady(lm) {
+  const k = 1 - 0.6 * tracker.smoothing;
+  return drawn = lm && (drawn ? lm.map((p, i) => ({ x: drawn[i].x + (p.x - drawn[i].x) * k, y: drawn[i].y + (p.y - drawn[i].y) * k })) : lm);
+}
 const BONES = [[0, 1, 2, 3, 4], [0, 5, 6, 7, 8], [5, 9, 10, 11, 12], [9, 13, 14, 15, 16], [13, 17, 18, 19, 20], [0, 17]];
 function draw(lm) {
   const w = overlay.width = video.videoWidth, h = overlay.height = video.videoHeight, g = overlay.getContext('2d');
@@ -57,7 +63,7 @@ function readout(lm) {
   const closed = lm ? Math.min(1, Math.max(0, (1 - tracker.ratio) / (1 - tracker.close))) : 0;
   document.querySelector('#meter i').style.transform = `scaleX(${closed})`;
   $('readout').classList.toggle('pinched', tracker.pinched);
-  $('state').textContent = paused ? 'Paused' : !lm ? 'No hand' : tracker.pinched ? 'Holding' : 'Open';
+  $('state').textContent = paused ? 'Paused' : !lm ? 'No hand' : tracker.pinched ? 'Holding' : tracker.fist ? 'Fist: open your hand' : 'Open';
 }
 const FAST = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } };
 const SAFE = { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } }; // much lighter on USB
@@ -115,7 +121,7 @@ async function start() {
     const t = lastFrame = performance.now();
     try {
       const seen = hands.detectForVideo(video, t), lm = seen.landmarks[0], aspect = video.videoWidth / video.videoHeight;
-      onHand(lm, t, aspect, seen.worldLandmarks[0]); draw(lm); readout(lm);
+      onHand(lm, t, aspect, seen.worldLandmarks[0]); draw(steady(lm)); readout(lm);
       n++; if (t - since > 1000) { fps = Math.round(n * 1000 / (t - since)); n = 0; since = t; }
       say((paused ? 'Paused' : lm ? 'Hand found' : 'Show your hand to the camera') + (fps ? ` · ${fps} fps` : ''));
     } catch (e) {

@@ -22,6 +22,14 @@ export function pinchRatio(lm, aspect, world) {
   return world ? (seen + gap(world, 1)) / 2 : seen;
 }
 
+// A fist also brings thumb and index together. The difference is that its index finger, like the rest, is curled
+// in towards the wrist. On real photos fists measured 0.83 or less and pinches 0.91 or more.
+export function isFist(lm, aspect, world) {
+  const curl = (p, a) => [[8, 6], [12, 10], [16, 14], [20, 18]].map(([tip, joint]) => dist(p[0], p[tip], a) / Math.max(dist(p[0], p[joint], a), 1e-6));
+  const seen = curl(flat(lm), aspect), c = world ? curl(world, 1).map((v, i) => (v + seen[i]) / 2) : seen;
+  return c[0] < 0.87 && (c[0] + c[1] + c[2] + c[3]) / 4 < 0.87;
+}
+
 // Part of the camera image that covers the board. Smaller size = less arm movement.
 // The centre is kept far enough in that the box never leaves the picture.
 // Size is a share of the picture's height; widescreen cameras get the same box as 4:3 ones.
@@ -41,13 +49,15 @@ export class HandTracker {
   // 0 = quick but shaky, 1 = very steady but slower to follow.
   setSmoothing(s) {
     this.smoothing = s;
-    for (const f of [this.fx, this.fy]) { f.minCutoff = 2 * 0.1 ** s; f.beta = 5 * 0.25 ** s; }
+    for (const f of [this.fx, this.fy]) { f.minCutoff = 2 * 0.04 ** s; f.beta = 5 * 0.12 ** s; }
+    this.slack = 0.012 * s; // hand drift smaller than this (about a tenth of a square at most) doesn't move the cursor
   }
   // 0 = fingers must touch, 1 = a loose pinch is enough. Opening needs a wider gap than closing, so grabs don't flicker.
   setSensitivity(s) { this.sensitivity = s; this.close = 0.2 + 0.2 * s; this.open = this.close + 0.14; }
   reset() {
     this.fx.reset(); this.fy.reset(); this.trail = []; this.pinched = false; this.ratio = 1;
     this.count = 0; this.flipAt = 0; this.lastSeen = null; this.pos = null; this.palm = null;
+    this.fist = false; this.fistCount = 0;
   }
   // world = MediaPipe's 3D landmarks, optional.
   // Returns {x, y (0..1 on the board), pinched, event: null|'down'|'up'|'lost'}, or null if there is no hand.
@@ -68,17 +78,23 @@ export class HandTracker {
     }
     this.lastSeen = t;
     const k = this.palm, R = region(this.size, this.center, aspect);
-    this.pos = { // x is mirrored
-      x: this.fx.filter(clamp((R.x1 - k.x) / (R.x1 - R.x0)), t),
-      y: this.fy.filter(clamp((k.y - R.y0) / (R.y1 - R.y0)), t),
-    };
+    const x1 = this.fx.filter(clamp((R.x1 - k.x) / (R.x1 - R.x0)), t); // x is mirrored
+    const y1 = this.fy.filter(clamp((k.y - R.y0) / (R.y1 - R.y0)), t);
+    // Pull the cursor as if on a short string: perfectly still at rest, no sudden step when it starts moving.
+    const p = this.pos ?? { x: x1, y: y1 }, d = Math.hypot(x1 - p.x, y1 - p.y), pull = d > this.slack ? 1 - this.slack / d : 0;
+    this.pos = { x: p.x + (x1 - p.x) * pull, y: p.y + (y1 - p.y) * pull };
     this.trail.push({ ...this.pos, t });
     while (this.trail.length > 1 && this.trail[1].t <= t - 300) this.trail.shift();
 
     this.ratio = pinchRatio(lm, aspect, world);
-    if (this.pinched ? this.ratio > this.open : this.ratio < this.close) { if (!this.count++) this.flipAt = t; } else this.count = 0;
+    // After a fist the hand has to open before it can grab, or uncurling would look like a pinch. A held piece stays held.
+    this.fistCount = !this.pinched && isFist(lm, aspect, world) ? this.fistCount + 1 : 0;
+    if (this.fistCount >= 2) this.fist = true;
+    else if (!this.fistCount && this.ratio > this.open) this.fist = false;
+    const blocked = this.fist || this.fistCount > 0;
+    if (this.pinched ? this.ratio > this.open : this.ratio < this.close && !blocked) { if (!this.count++) this.flipAt = t; } else this.count = 0;
     // Motion blur can look like an opening hand, so ask for more proof while moving fast.
-    const fast = Math.hypot(this.fx.dx, this.fy.dx) > 1.5, hold = this.pinched && fast ? 95 : 30;
+    const fast = Math.hypot(this.fx.dx, this.fy.dx) > 1.5, hold = this.pinched ? (fast ? 95 : 30) : 50; // the wait before a grab lets a closing fist show itself
     if (this.count < 2 || t - this.flipAt < hold) return { ...this.pos, pinched: this.pinched, event: null };
     this.pinched = !this.pinched; this.count = 0;
     // Moving the fingers nudges the hand, so act where it was just before they started to move.
