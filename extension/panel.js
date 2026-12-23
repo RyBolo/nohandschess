@@ -59,38 +59,75 @@ function readout(lm, aspect) {
   $('readout').classList.toggle('pinched', tracker.pinched);
   $('state').textContent = paused ? 'Paused' : !lm ? 'No hand' : tracker.pinched ? 'Holding' : 'Open';
 }
+const FAST = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } };
+const SAFE = { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } }; // much lighter on USB
+let mode = FAST, hands = null, run = 0, lastFrame = 0, live = false, drops = 0;
+
+function say(text, error = false) { $('camMsg').textContent = text; $('camMsg').className = error ? 'error' : ''; }
+async function loadHands() {
+  const files = await FilesetResolver.forVisionTasks('/vendor/wasm');
+  const make = delegate => HandLandmarker.createFromOptions(files, { baseOptions: { modelAssetPath: '/vendor/hand_landmarker.task', delegate }, runningMode: 'VIDEO', numHands: 1 });
+  return make('GPU').catch(() => make('CPU'));
+}
+function release() {
+  const wasLive = live; live = false;
+  video.srcObject?.getTracks().forEach(t => t.stop()); video.srcObject = null;
+  if (wasLive) { tracker.reset(); send(null); } // put any held piece back
+}
+// The camera or tracker stopped by itself: reconnect in the lighter mode.
+function recover(why) {
+  if (!live) return;
+  console.warn('Camera restarted:', why);
+  release(); mode = SAFE; drops++;
+  say(`${why} Reconnecting…`, true);
+  const id = ++run; setTimeout(() => { if (id === run) start(); }, Math.min(1000 * drops, 5000));
+}
 async function start() {
-  const msg = $('camMsg');
+  const id = ++run;
+  release();
   try {
-    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } } });
+    const stream = await navigator.mediaDevices.getUserMedia({ video: mode });
+    if (id !== run) { stream.getTracks().forEach(t => t.stop()); return; }
+    video.srcObject = stream;
+    stream.getVideoTracks()[0].addEventListener('ended', () => { if (id === run) recover('The camera disconnected.'); });
     await video.play();
     $('cam').style.aspectRatio = video.videoWidth / video.videoHeight;
   } catch (e) {
-    msg.className = 'error';
+    if (id !== run) return;
     $('allow').hidden = e.name !== 'NotAllowedError';
-    msg.textContent = e.name === 'NotAllowedError' ? 'Chrome needs your permission to use the camera.'
-      : e.name === 'NotReadableError' ? 'Another app is using the camera. Close it, then reopen this panel.'
-      : e.name === 'NotFoundError' ? 'No camera found.' : `Camera error: ${e.message}`;
+    say(e.name === 'NotAllowedError' ? 'Chrome needs your permission to use the camera.'
+      : e.name === 'NotReadableError' ? 'Another app may be using the camera. Close it and this will reconnect.'
+      : e.name === 'NotFoundError' ? 'No camera found. Plug one in and this will connect.' : `Camera error: ${e.message}`, true);
+    if (e.name !== 'NotAllowedError') { mode = SAFE; setTimeout(() => { if (id === run) start(); }, 3000); }
     return;
   }
-  $('allow').hidden = true; msg.className = ''; msg.textContent = 'Loading hand tracking…';
-  let hands;
-  try {
-    const files = await FilesetResolver.forVisionTasks('/vendor/wasm');
-    const make = delegate => HandLandmarker.createFromOptions(files, { baseOptions: { modelAssetPath: '/vendor/hand_landmarker.task', delegate }, runningMode: 'VIDEO', numHands: 1 });
-    hands = await make('GPU').catch(() => make('CPU'));
-  } catch (e) { console.error(e); msg.className = 'error'; msg.textContent = 'Hand tracking failed to load. Reopen this panel to retry.'; return; }
-  let n = 0, since = performance.now(), fps = 0;
+  $('allow').hidden = true;
+  if (!hands) {
+    say('Loading hand tracking…');
+    try { hands = await loadHands(); } catch (e) { console.error(e); if (id === run) say('Hand tracking failed to load. Reopen this panel to retry.', true); return; }
+    if (id !== run) return;
+  }
+  live = true; lastFrame = performance.now();
+  let n = 0, since = lastFrame, fps = 0;
   const frame = () => {
-    const t = performance.now(), lm = hands.detectForVideo(video, t).landmarks[0];
-    const aspect = video.videoWidth / video.videoHeight;
-    onHand(lm, t, aspect); draw(lm); readout(lm, aspect);
-    n++; if (t - since > 1000) { fps = Math.round(n * 1000 / (t - since)); n = 0; since = t; }
-    msg.textContent = (paused ? 'Paused' : lm ? 'Hand found' : 'Show your hand to the camera') + (fps ? ` · ${fps} fps` : '');
+    if (id !== run || !live) return;
+    const t = lastFrame = performance.now();
+    try {
+      const lm = hands.detectForVideo(video, t).landmarks[0], aspect = video.videoWidth / video.videoHeight;
+      onHand(lm, t, aspect); draw(lm); readout(lm, aspect);
+      n++; if (t - since > 1000) { fps = Math.round(n * 1000 / (t - since)); n = 0; since = t; }
+      say((paused ? 'Paused' : lm ? 'Hand found' : 'Show your hand to the camera') + (fps ? ` · ${fps} fps` : ''));
+    } catch (e) {
+      console.error(e); try { hands.close(); } catch { /* already broken */ }
+      hands = null; recover('Hand tracking hit an error.'); return;
+    }
     video.requestVideoFrameCallback(frame);
   };
   video.requestVideoFrameCallback(frame);
 }
+// Some cameras freeze without reporting it. Hidden panels legitimately get no frames, so don't count that time.
+document.addEventListener('visibilitychange', () => { lastFrame = performance.now(); });
+setInterval(() => { if (live && !document.hidden && performance.now() - lastFrame > 3000) recover('The camera stopped sending video.'); }, 500);
 
 $('pause').onclick = () => { paused = !paused; $('pause').classList.toggle('paused', paused); $('pause').querySelector('span').textContent = paused ? 'Resume' : 'Pause'; tracker.reset(); send(null); };
 $('allow').onclick = () => chrome.tabs.create({ url: 'permission.html' }); // side panels can't show the camera prompt
