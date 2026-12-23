@@ -2,6 +2,10 @@
 
 Play on [chess.com](https://www.chess.com) by moving your hand in front of a webcam. It's a Chrome extension.
 
+![One hand pinches and moves a pawn, then a second hand joins with its own cursor and moves a knight](docs/demo.gif)
+
+*The real extension, driven by a simulated hand on a stand-in board.*
+
 ## Install
 
 1. Open `chrome://extensions` and turn on **Developer mode**.
