@@ -1,1 +1,28 @@
 # nohandschess
+
+Play on [chess.com](https://www.chess.com) by moving your hand in front of a webcam. It's a Chrome extension.
+
+## Install
+
+1. Open `chrome://extensions` and turn on **Developer mode**.
+2. Click **Load unpacked** and choose the `extension` folder.
+3. Open a game on chess.com and click the No Hands Chess icon in the toolbar.
+4. Click **Allow camera** the first time.
+
+## Play
+
+- Move your hand inside the yellow box in the preview to aim.
+- Pinch thumb and index finger to pick up a piece. Open your fingers to drop it.
+- To promote, pinch the piece you want.
+- If the camera loses your hand, the piece goes back.
+
+## Good to know
+
+- Video is processed on your computer and is never saved or sent.
+- There is no chess engine and no move advice. You choose every move.
+- This is unofficial. Check chess.com's Fair Play rules before using it in rated games.
+- If chess.com changes its board, `extension/content.js` is the file to update.
+
+## Develop
+
+`npm test` runs the gesture tests (Node 20+). Hand tracking is [MediaPipe](https://github.com/google-ai-edge/mediapipe), Apache 2.0, bundled in `extension/vendor`.

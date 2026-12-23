@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "No Hands Chess",
+  "version": "0.1.0",
+  "description": "Play on chess.com by moving and pinching your hand in front of your webcam.",
+  "minimum_chrome_version": "116",
+  "permissions": ["sidePanel", "scripting", "storage"],
+  "host_permissions": ["https://www.chess.com/*"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "Open No Hands Chess" },
+  "side_panel": { "default_path": "panel.html" },
+  "content_scripts": [{ "matches": ["https://www.chess.com/*"], "js": ["content.js"] }],
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; object-src 'none'"
+  }
+}

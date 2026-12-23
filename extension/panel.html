@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>No Hands Chess</title><link rel="stylesheet" href="panel.css"></head>
+<body>
+<h1>No Hands Chess</h1>
+<p id="site" role="status">Looking for a board…</p>
+<div id="cam"><video id="video" playsinline muted></video><canvas id="overlay"></canvas></div>
+<p id="camMsg" role="status">Starting camera…</p>
+<button id="allow" hidden>Allow camera</button>
+<button id="pause">Pause</button>
+<ul>
+  <li><b>Move your hand</b> inside the yellow box to aim</li>
+  <li><b>Pinch</b> thumb and index finger to pick up a piece</li>
+  <li><b>Open</b> your fingers to drop it</li>
+</ul>
+<label for="size">Hand movement needed</label>
+<input id="size" type="range" min="0.3" max="0.8" step="0.05" value="0.5">
+<div class="ends"><span>Small</span><span>Large</span></div>
+<p class="note">Video is processed on this computer and is never saved or sent. Closing this panel turns the camera off.</p>
+<script type="module" src="panel.js"></script>
+</body></html>
