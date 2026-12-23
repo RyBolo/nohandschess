@@ -1,4 +1,4 @@
-import { HandTracker, pinchRatio, region } from './gesture.js';
+import { HandTracker, region } from './gesture.js';
 import { FilesetResolver, HandLandmarker } from './vendor/vision_bundle.mjs';
 
 const $ = id => document.getElementById(id);
@@ -31,8 +31,8 @@ chrome.tabs.onUpdated.addListener((_, change) => { if (change.status === 'comple
 const send = hand => { try { port?.postMessage({ hand }); } catch { port = null; } };
 
 /* ---------- camera ---------- */
-function onHand(landmarks, t, aspect) {
-  const hand = paused ? null : tracker.update(landmarks, t, aspect);
+function onHand(landmarks, t, aspect, world) {
+  const hand = paused ? null : tracker.update(landmarks, t, aspect, world);
   if (hand) send(hand);
 }
 const BONES = [[0, 1, 2, 3, 4], [0, 5, 6, 7, 8], [5, 9, 10, 11, 12], [9, 13, 14, 15, 16], [13, 17, 18, 19, 20], [0, 17]];
@@ -53,8 +53,8 @@ function draw(lm) {
   for (const k of [4, 8]) { g.beginPath(); g.arc(lm[k].x * w, lm[k].y * h, h / 55, 0, 7); g.fill(); }
 }
 // Fills as the fingers close, so it's easy to see how near you are to a grab.
-function readout(lm, aspect) {
-  const closed = lm ? Math.min(1, Math.max(0, (1 - pinchRatio(lm, aspect)) / (1 - tracker.close))) : 0;
+function readout(lm) {
+  const closed = lm ? Math.min(1, Math.max(0, (1 - tracker.ratio) / (1 - tracker.close))) : 0;
   document.querySelector('#meter i').style.transform = `scaleX(${closed})`;
   $('readout').classList.toggle('pinched', tracker.pinched);
   $('state').textContent = paused ? 'Paused' : !lm ? 'No hand' : tracker.pinched ? 'Holding' : 'Open';
@@ -66,7 +66,8 @@ let mode = FAST, hands = null, run = 0, lastFrame = 0, live = false, drops = 0;
 function say(text, error = false) { $('camMsg').textContent = text; $('camMsg').className = error ? 'error' : ''; }
 async function loadHands() {
   const files = await FilesetResolver.forVisionTasks('/vendor/wasm');
-  const make = delegate => HandLandmarker.createFromOptions(files, { baseOptions: { modelAssetPath: '/vendor/hand_landmarker.task', delegate }, runningMode: 'VIDEO', numHands: 1 });
+  const make = delegate => HandLandmarker.createFromOptions(files, { baseOptions: { modelAssetPath: '/vendor/hand_landmarker.task', delegate }, runningMode: 'VIDEO', numHands: 1,
+    minHandDetectionConfidence: 0.3, minHandPresenceConfidence: 0.3, minTrackingConfidence: 0.3 });
   return make('GPU').catch(() => make('CPU'));
 }
 function release() {
@@ -113,8 +114,8 @@ async function start() {
     if (id !== run || !live) return;
     const t = lastFrame = performance.now();
     try {
-      const lm = hands.detectForVideo(video, t).landmarks[0], aspect = video.videoWidth / video.videoHeight;
-      onHand(lm, t, aspect); draw(lm); readout(lm, aspect);
+      const seen = hands.detectForVideo(video, t), lm = seen.landmarks[0], aspect = video.videoWidth / video.videoHeight;
+      onHand(lm, t, aspect, seen.worldLandmarks[0]); draw(lm); readout(lm);
       n++; if (t - since > 1000) { fps = Math.round(n * 1000 / (t - since)); n = 0; since = t; }
       say((paused ? 'Paused' : lm ? 'Hand found' : 'Show your hand to the camera') + (fps ? ` · ${fps} fps` : ''));
     } catch (e) {
@@ -134,8 +135,9 @@ $('allow').onclick = () => chrome.tabs.create({ url: 'permission.html' }); // si
 chrome.runtime.onMessage.addListener(m => { if (m === 'camera-allowed') start(); });
 $('size').oninput = () => { tracker.size = Number($('size').value); chrome.storage.local.set({ reach: tracker.size }); };
 $('smoothing').oninput = () => { tracker.setSmoothing(Number($('smoothing').value)); chrome.storage.local.set({ smoothing: tracker.smoothing }); };
-const showValues = () => { for (const id of ['size', 'smoothing']) $(id + 'Out').textContent = Math.round($(id).value * 100) + '%'; };
-for (const id of ['size', 'smoothing']) $(id).addEventListener('input', showValues);
+$('pinch').oninput = () => { tracker.setSensitivity(Number($('pinch').value)); chrome.storage.local.set({ pinch: tracker.sensitivity }); };
+const showValues = () => { for (const id of ['size', 'smoothing', 'pinch']) $(id + 'Out').textContent = Math.round($(id).value * 100) + '%'; };
+for (const id of ['size', 'smoothing', 'pinch']) $(id).addEventListener('input', showValues);
 // Moving the control box. The preview is mirrored, so dragging right lowers the camera x.
 function moveBox(x, y) {
   const R = region(tracker.size, { x, y }, video.videoWidth / video.videoHeight || 4 / 3);
@@ -153,10 +155,11 @@ overlay.onkeydown = e => {
   if (step) { e.preventDefault(); moveBox(tracker.center.x + step[0], tracker.center.y + step[1]); saveBox(); }
 };
 $('center').onclick = () => { moveBox(0.5, 0.5); saveBox(); };
-chrome.storage.local.get(['reach', 'smoothing', 'center']).then(({ reach, smoothing, center }) => {
+chrome.storage.local.get(['reach', 'smoothing', 'pinch', 'center']).then(({ reach, smoothing, pinch, center }) => {
   if (center) tracker.center = center;
   if (reach) $('size').value = tracker.size = reach;
   if (smoothing !== undefined) { tracker.setSmoothing(smoothing); $('smoothing').value = smoothing; }
+  if (pinch !== undefined) { tracker.setSensitivity(pinch); $('pinch').value = pinch; }
   showValues();
 });
 globalThis.noHands = { onHand, tracker }; // lets tests feed in hand positions

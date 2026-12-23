@@ -33,7 +33,11 @@
     return !!e && (!b.contains(e) || !!e.closest('[class*="promotion"]'));
   }
   function aim(b, g, p) { // the cell a pinch or release would use
-    if (held) return g.cell(p);
+    if (held) { // stay on the current square until clearly past its edge
+      const last = held.over && g.center(held.over);
+      if (last && Math.max(Math.abs(p.x - last.x), Math.abs(p.y - last.y)) < 0.62 * g.q) return held.over;
+      return held.over = g.cell(p);
+    }
     let best = null, reach = 0.85 * g.q; // forgiving pick-up: nearest piece within reach
     for (const s of pieces(b, g)) { const c = g.center(s), d = Math.hypot(c.x - p.x, c.y - p.y); if (d < reach) { reach = d; best = s; } }
     return best;
@@ -54,9 +58,9 @@
   }
   function up(b, g, p, cancelled) {
     if (!held) return;
-    const h = held; held = null;
+    const over = held.popup || cancelled ? null : aim(b, g, p), h = held; held = null;
     if (h.popup) { const e = document.elementFromPoint(p.x, p.y); fire('up', p, 0); if (e === h.target && !cancelled) fire('click', p, 0); return; }
-    const c = g.center(cancelled ? h.from : g.cell(p));
+    const c = g.center(cancelled ? h.from : over);
     fire('move', c, 1); fire('up', c, 0);
     setTimeout(() => deselect(h.from), 150);
   }

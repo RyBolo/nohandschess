@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { HandTracker, OneEuro, region } from '../extension/gesture.js';
+import { HandTracker, OneEuro, pinchRatio, region } from '../extension/gesture.js';
 export function hand(x, y, gap) { // knuckle at board x,y; gap = pinch ratio
   const kx = 1 - (0.35 + x * 0.3), ky = 0.35 + y * 0.3, lm = Array.from({ length: 21 }, () => ({ x: kx, y: ky }));
   lm[0] = { x: kx, y: ky + 0.2 }; lm[9] = { x: kx, y: ky }; lm[4] = { x: kx, y: ky - 0.1 }; lm[8] = { x: kx, y: ky - 0.1 - gap * 0.2 };
@@ -47,4 +47,23 @@ test('box can be moved and never leaves the picture', () => {
   const p = h.update(lm, 0, 16 / 9); assert.ok(Math.abs(p.x - .5) < 1e-9 && Math.abs(p.y - .5) < 1e-9);
   const R = region(.4, { x: 0, y: 2 }); assert.deepEqual([R.x0, R.y1], [0, 1]);
   const W = region(.3, undefined, 16 / 9); assert.ok(Math.abs((W.x1 - W.x0) * 16 / 9 - .4) < 1e-9); // same real width as on 4:3
+});
+const still = (h, n, x = .5, g = 1, t0 = 0) => { let r; for (let i = 0; i < n; i++) r = h.update(hand(x, .5, g), t0 + i * 33, 4 / 3); return r; };
+test('a glitch or second hand cannot yank the cursor', () => {
+  const h = new HandTracker(); still(h, 10);
+  const far = hand(.5, .5, 1).map(p => ({ x: p.x - .4, y: p.y }));
+  for (const t of [330, 363]) assert.ok(Math.abs(h.update(far, t, 4 / 3).x - .5) < .01);
+  assert.ok(Math.abs(still(h, 1, .5, 1, 396).x - .5) < .01);
+  let last; for (let t = 429; t < 900; t += 33) last = h.update(far, t, 4 / 3); // a real move to a new place is accepted
+  assert.ok(last.x > .99); // smoothing approaches the target gradually
+});
+test('blur while moving fast does not drop the piece, a real release does', () => {
+  const h = new HandTracker(); still(h, 5, .1, .1); let t = 165; const go = (x, g) => h.update(hand(x, .5, g), t += 33, 4 / 3);
+  const ev = [[.25, .1], [.4, .1], [.55, .7], [.7, .7], [.85, .1], [.9, .1]].map(([x, g]) => go(x, g).event);
+  assert.ok(ev.every(e => !e) && h.pinched);
+  assert.ok(Array.from({ length: 8 }, () => go(.9, .8).event).includes('up'));
+});
+test('3D view stops a tilted hand from looking pinched', () => {
+  const lm = hand(.5, .5, .1), world = hand(.5, .5, .1).map(p => ({ ...p, z: 0 })); world[8].z = .15;
+  assert.ok(pinchRatio(lm, 4 / 3) < .28); assert.ok(pinchRatio(lm, 4 / 3, world) > .4);
 });
